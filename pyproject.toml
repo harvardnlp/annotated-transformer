@@ -1,0 +1,19 @@
+[project]
+name = "annotated-transformer"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "altair>=5.5.0",
+    "black>=25.1.0",
+    "flake8>=7.2.0",
+    "gputil>=1.4.0",
+    "jupytext>=1.17.0",
+    "pandas>=2.2.3",
+    "spacy>=3.8.5",
+    "torch>=2.7.0",
+    "torchdata>=0.11.0",
+    "torchtext>=0.18.0",
+    "wandb>=0.19.10",
+]
