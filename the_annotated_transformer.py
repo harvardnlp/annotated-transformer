@@ -295,7 +295,11 @@ class Encoder(nn.Module):
     def __init__(self, layer, N):
         super(Encoder, self).__init__()
         self.layers = clones(layer, N)
-        self.norm = LayerNorm(layer.size)
+        self.norm = (
+            LayerNorm(layer.size)
+            if getattr(layer, "norm_first", True)
+            else nn.Identity()
+        )
 
     def forward(self, x, mask):
         "Pass the input (and mask) through each layer in turn."
@@ -336,25 +340,31 @@ class LayerNorm(nn.Module):
 # output of each sub-layer, before it is added to the sub-layer input
 # and normalized.
 #
+# The examples in this tutorial default to pre-normalization so they can
+# load the existing checkpoints. To use the paper's post-normalization
+# order, construct a new model with `make_model(..., norm_first=False)`.
+# In that mode, each sub-layer normalizes after the residual addition and
+# the encoder and decoder omit the final stack-level normalization.
+#
 # To facilitate these residual connections, all sub-layers in the
 # model, as well as the embedding layers, produce outputs of dimension
 # $d_{\text{model}}=512$.
 
 # %% id="U1P7zI0eTsqE"
 class SublayerConnection(nn.Module):
-    """
-    A residual connection followed by a layer norm.
-    Note for code simplicity the norm is first as opposed to last.
-    """
+    """A residual connection with pre- or post-layer normalization."""
 
-    def __init__(self, size, dropout):
+    def __init__(self, size, dropout, norm_first=True):
         super(SublayerConnection, self).__init__()
+        self.norm_first = norm_first
         self.norm = LayerNorm(size)
         self.dropout = nn.Dropout(dropout)
 
     def forward(self, x, sublayer):
         "Apply residual connection to any sublayer with the same size."
-        return x + self.dropout(sublayer(self.norm(x)))
+        if self.norm_first:
+            return x + self.dropout(sublayer(self.norm(x)))
+        return self.norm(x + self.dropout(sublayer(x)))
 
 
 # %% [markdown] id="ML6oDlEqTsqE"
@@ -367,11 +377,16 @@ class SublayerConnection(nn.Module):
 class EncoderLayer(nn.Module):
     "Encoder is made up of self-attn and feed forward (defined below)"
 
-    def __init__(self, size, self_attn, feed_forward, dropout):
+    def __init__(
+        self, size, self_attn, feed_forward, dropout, norm_first=True
+    ):
         super(EncoderLayer, self).__init__()
         self.self_attn = self_attn
         self.feed_forward = feed_forward
-        self.sublayer = clones(SublayerConnection(size, dropout), 2)
+        self.norm_first = norm_first
+        self.sublayer = clones(
+            SublayerConnection(size, dropout, norm_first=norm_first), 2
+        )
         self.size = size
 
     def forward(self, x, mask):
@@ -393,7 +408,11 @@ class Decoder(nn.Module):
     def __init__(self, layer, N):
         super(Decoder, self).__init__()
         self.layers = clones(layer, N)
-        self.norm = LayerNorm(layer.size)
+        self.norm = (
+            LayerNorm(layer.size)
+            if getattr(layer, "norm_first", True)
+            else nn.Identity()
+        )
 
     def forward(self, x, memory, src_mask, tgt_mask):
         for layer in self.layers:
@@ -413,13 +432,18 @@ class Decoder(nn.Module):
 class DecoderLayer(nn.Module):
     "Decoder is made of self-attn, src-attn, and feed forward (defined below)"
 
-    def __init__(self, size, self_attn, src_attn, feed_forward, dropout):
+    def __init__(
+        self, size, self_attn, src_attn, feed_forward, dropout, norm_first=True
+    ):
         super(DecoderLayer, self).__init__()
         self.size = size
         self.self_attn = self_attn
         self.src_attn = src_attn
         self.feed_forward = feed_forward
-        self.sublayer = clones(SublayerConnection(size, dropout), 3)
+        self.norm_first = norm_first
+        self.sublayer = clones(
+            SublayerConnection(size, dropout, norm_first=norm_first), 3
+        )
 
     def forward(self, x, memory, src_mask, tgt_mask):
         "Follow Figure 1 (right) for connections."
@@ -820,7 +844,15 @@ show_example(example_positional)
 
 # %% id="mPe1ES0UTsqI"
 def make_model(
-    src_vocab, tgt_vocab, N=6, d_model=512, d_ff=2048, h=8, dropout=0.1
+    src_vocab,
+    tgt_vocab,
+    N=6,
+    d_model=512,
+    d_ff=2048,
+    h=8,
+    dropout=0.1,
+    *,
+    norm_first=True,
 ):
     "Helper: Construct a model from hyperparameters."
     c = copy.deepcopy
@@ -828,8 +860,15 @@ def make_model(
     ff = PositionwiseFeedForward(d_model, d_ff, dropout)
     position = PositionalEncoding(d_model, dropout)
     model = EncoderDecoder(
-        Encoder(EncoderLayer(d_model, c(attn), c(ff), dropout), N),
-        Decoder(DecoderLayer(d_model, c(attn), c(attn), c(ff), dropout), N),
+        Encoder(
+            EncoderLayer(d_model, c(attn), c(ff), dropout, norm_first), N
+        ),
+        Decoder(
+            DecoderLayer(
+                d_model, c(attn), c(attn), c(ff), dropout, norm_first
+            ),
+            N,
+        ),
         nn.Sequential(Embeddings(d_model, src_vocab), c(position)),
         nn.Sequential(Embeddings(d_model, tgt_vocab), c(position)),
         Generator(d_model, tgt_vocab),
