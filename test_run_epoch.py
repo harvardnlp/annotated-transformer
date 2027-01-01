@@ -45,5 +45,9 @@ class RunEpochTest(unittest.TestCase):
     def test_no_accumulation(self):
         self.assertEqual(self.run_batches(2, 1), (-0.5, 2, 2))
 
+    def test_nonpositive_group_size(self):
+        with self.assertRaisesRegex(ValueError, "accum_iter"):
+            self.run_batches(2, 0)
+
     def test_eval_does_not_step(self):
         self.assertEqual(self.run_batches(3, 2, "eval"), (1.0, 0, 0))
