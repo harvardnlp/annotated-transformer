@@ -956,12 +956,24 @@ def run_epoch(
     accum_iter=1,
     train_state=TrainState(),
 ):
-    """Train a single epoch"""
+    """Advance the learning rate once per optimizer update."""
+    if accum_iter < 1:
+        raise ValueError("accum_iter must be positive")
     start = time.time()
     total_tokens = 0
     total_loss = 0
     tokens = 0
     n_accum = 0
+    pending = 0
+
+    def update():
+        nonlocal n_accum
+        optimizer.step()
+        optimizer.zero_grad(set_to_none=True)
+        scheduler.step()
+        n_accum += 1
+        train_state.accum_step += 1
+
     for i, batch in enumerate(data_iter):
         out = model.forward(
             batch.src, batch.tgt, batch.src_mask, batch.tgt_mask
@@ -973,12 +985,10 @@ def run_epoch(
             train_state.step += 1
             train_state.samples += batch.src.shape[0]
             train_state.tokens += batch.ntokens
-            if i % accum_iter == 0:
-                optimizer.step()
-                optimizer.zero_grad(set_to_none=True)
-                n_accum += 1
-                train_state.accum_step += 1
-            scheduler.step()
+            pending += 1
+            if pending == accum_iter:
+                update()
+                pending = 0
 
         total_loss += loss
         total_tokens += batch.ntokens
@@ -997,6 +1007,9 @@ def run_epoch(
             tokens = 0
         del loss
         del loss_node
+    # data_iter may be a generator with a final, incomplete group.
+    if pending:
+        update()
     return total_loss / total_tokens, train_state
 
 
